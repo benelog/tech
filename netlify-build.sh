@@ -4,7 +4,8 @@
 set -euo pipefail
 
 JDK_MAJOR=25
-JDK_DIR="${NETLIFY_BUILD_BASE:-/opt/buildhome}/jdk${JDK_MAJOR}"
+# JDK_BASE, not NETLIFY_BUILD_BASE: Netlify sets that one to /opt/build, which the build cannot write.
+JDK_DIR="${JDK_BASE:-${HOME}}/jdk${JDK_MAJOR}"
 
 if [ ! -x "${JDK_DIR}/bin/java" ]; then
   echo "Downloading Temurin JDK ${JDK_MAJOR}..."

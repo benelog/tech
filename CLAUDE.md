@@ -73,7 +73,7 @@ Layout chain: `header.ftl` → `menu.ftl` → page-specific template → `footer
 
 Netlify, configured by `netlify.toml` (publish dir `output/`). `netlify-build.sh` downloads Temurin JDK 25
 because the Netlify build image ships no JDK, then runs `./gradlew bake`. Test it locally with
-`NETLIFY_BUILD_BASE=/tmp/x bash netlify-build.sh`.
+`JDK_BASE=/tmp/x bash netlify-build.sh`.
 
 ## Key Config Notes
 
