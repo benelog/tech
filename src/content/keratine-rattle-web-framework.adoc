@@ -1,0 +1,74 @@
+= Keratine: A Web Framework in Rattle, Proved Memory Safe
+Sanghyuk Jung
+2026-12-20
+:jbake-type: post
+:jbake-status: published
+:jbake-tags: rattle, programming-languages, formal-verification, web-framework
+:description: Keratine is a web framework written in Rattle, Anthropic's Rust-like language whose compiler proves memory safety. What it offers, what the prover covers, and what is left outside the proof.
+:idprefix:
+
+I built a web framework in https://github.com/anthropics/rattle[Rattle] and named it https://github.com/benelog/keratine[Keratine].
+Rattle is a Rust-like language whose compiler proves memory safety, and functional contracts where they are written.
+I wanted to see how far that goes for an ordinary web stack, so I put in what I need at work.
+This article lists what Keratine offers, what is proved about it, and what is not.
+
+== What Keratine Offers
+
+* An HTTP/1.1 server with routing and filters, and an HTTP client over HTTP and HTTPS.
+* MySQL, PostgreSQL and SQLite behind one layer, similar to Spring JDBC. The MySQL and PostgreSQL drivers speak the wire protocols in Rattle, with no C client library.
+* OpenTelemetry traces that show a request and the SQL it ran as one trace.
+* Templates compiled into typed functions at build time, and logging configured like Logback.
+* Standalone crates: JSON, SHA-2, AES-GCM, ChaCha20-Poly1305, X25519 and P-256, HPACK, and a TLS 1.3 client that checks certificates with a port of rustls-webpki.
+* Agent Skills for Claude Code and Codex, since Rattle is newer than what coding agents were trained on.
+
+A handler is a plain function from a `Request` to a `Result<Response, HttpError>`.
+
+[source,rust]
+.src/main.rs
+----
+use keratine::{App, Request, Response};
+
+fn main() {
+    let mut app = App::new();
+    app.get("/hello/{name}", |req: &Request| Ok(Response::text(format!("Hello, {}", req.path_param("name")?))));
+    app.start(8080).unwrap().join();
+}
+----
+
+A panic in Rattle aborts the process, because Rattle has no unwinding.
+So every method that reads request input returns a `Result`, and `?` turns an error into an error response.
+
+== What Is Proved
+
+Every crate builds proved memory safe, and no module is left out of the proof.
+Most of the code is in Rattle's Rust dialect, which checks overflow and bounds at run time and needs no contracts.
+
+The modules that read untrusted bytes are in plain Rattle, with functional contracts that the build proves:
+
+* **HTTP parser.** No request can make it panic. A head ends at its first empty line, an accepted head can't be read two ways, and no header value can add a header to a response.
+* **JSON parser.** It accepts exactly what a model of RFC 8259's grammar accepts, and parsing what the writer wrote gives the value back, for every value without floats.
+* **MySQL packet reader.** No server, and nothing on the network between, can make it panic, and a row has one value per column or is refused.
+* **HPACK decoder.** It never reads past a block, and keeps its dynamic table within the limit the caller set.
+
+I didn't try to prove the HTTP parser equal to the whole grammar of RFC 9112.
+The claims above are the ones that stop request smuggling and header injection, and each is short enough to read in one place.
+
+== What Is Not Proved
+
+* **SQLite.** It is linked from C, so a program that uses it gets a verdict that assumes the driver's 23 C functions are safe.
+* **Constant time.** That the crypto crates take the same time whatever the secret is checked by reading their machine code, not proved.
+* **The glue.** That the server passes the parser what the socket delivered, in order, is dialect code. Rattle proves it memory safe, not that it does this.
+
+== Trying It
+
+Rattle runs only on x86-64 Linux with AVX2, and has no releases yet.
+Its compiler is built from source, which takes several hours, and the first build of a program also proves Rattle's standard library.
+The README of Keratine has the Bazel setup.
+
+I'm moving my personal projects onto Keratine to try it out.
+
+== References
+
+* https://github.com/benelog/keratine[Keratine]
+* https://github.com/anthropics/rattle[Rattle]
+* https://github.com/benelog/keratine/blob/main/notes/decisions/proofs.md[Keratine: what is proved, and what each claim assumes]
