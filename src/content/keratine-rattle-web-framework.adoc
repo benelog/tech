@@ -4,27 +4,24 @@ Sanghyuk Jung
 :jbake-type: post
 :jbake-status: published
 :jbake-tags: rattle, programming-languages, formal-verification, web-framework
-:jbake-last_updated: 2026-12-22
+:jbake-last_updated: 2026-12-26
+:jbake-og: {"image": "img/keratine/architecture.png"}
 :description: Keratine is a web framework written in Rattle, Anthropic's Rust-like language whose compiler proves memory safety. What it offers, what the prover covers, and what is left outside the proof.
+:toc:
+:toclevels: 1
 :idprefix:
+:keratine-repo: https://github.com/benelog/keratine
+:rattle-repo: https://github.com/anthropics/rattle
 
-I built a web framework in https://github.com/anthropics/rattle[Rattle] and named it https://github.com/benelog/keratine[Keratine].
+I built a web framework in {rattle-repo}[Rattle] and named it {keratine-repo}[Keratine].
 Rattle is a Rust-like language whose compiler proves memory safety, and functional contracts where they are written.
 I wanted to see how far that goes for an ordinary web stack, so I put in what I need at work.
-This article lists what Keratine offers, what is proved about it, and what is not.
+This article shows what Keratine offers, what is proved about it, and what is not.
 
-== What Keratine Offers
+Keratine is an experiment.
+Rattle itself is a research preview, and its README asks you not to use it in production.
 
-* An HTTP/1.1 and HTTP/2 server with routing and filters. HTTP/2 comes by prior knowledge behind a proxy, or by ALPN over TLS 1.3, so a browser gets it with no setting.
-* An HTTP client over HTTP and HTTPS that keeps connections alive in a pool and speaks HTTP/2 to a server that chooses it.
-* SQLite, MySQL, PostgreSQL and libSQL behind one layer, similar to Spring JDBC. A URL picks the driver, as a JDBC URL does. The MySQL and PostgreSQL drivers speak the wire protocols in Rattle, with no C client library, and the libSQL driver reaches a server such as Turso's over HTTP.
-* OpenTelemetry traces that show a request and the SQL it ran as one trace.
-* Templates compiled into typed functions at build time, and logging configured like Logback.
-* Static files built into the executable and served with an `ETag`, 304 and byte ranges, and a filter that sends responses as gzip where no proxy compresses them.
-* Standalone crates: JSON, SHA-2, AES-GCM, ChaCha20-Poly1305, X25519 and P-256, HPACK, HTTP/2 frames and streams, gzip, and a TLS 1.3 client and server. The client checks certificates with a port of rustls-webpki.
-* Agent Skills for Claude Code and Codex, since Rattle is newer than what coding agents were trained on.
-
-A handler is a plain function from a `Request` to a `Result<Response, HttpError>`.
+== A First Program
 
 [source,rust]
 .src/main.rs
@@ -33,32 +30,159 @@ use keratine::{App, Request, Response};
 
 fn main() {
     let mut app = App::new();
-    app.get("/hello/{name}", |req: &Request| Ok(Response::text(format!("Hello, {}", req.path_param("name")?))));
+    app.get("/hello/{name}", |req: &Request| {
+        Ok(Response::text(format!("Hello, {}", req.path_param("name")?)))
+    });
     app.start(8080).unwrap().join();
 }
 ----
 
-A panic in Rattle aborts the process, because Rattle has no unwinding.
-So every method that reads request input returns a `Result`, and `?` turns an error into an error response.
+A handler is a plain function from a `Request` to a `Result<Response, HttpError>`.
+There are no annotations and no DI container: `main` registers the handlers and connects the objects by calling constructors.
+
+The `?` matters more here than in Rust.
+Rattle has no unwinding, so a panic ends the whole process and every request in it.
+Every method that reads request input returns a `Result` or an `Option` instead, and `?` turns an error into an error response.
+
+== The Parts of the Framework
+
+image::img/keratine/architecture.png["An application uses a web tier around keratine-core and a database tier around keratine-db. keratine-otel knows both, standalone kera crates are under them, and Rattle proves all of it, assuming only SQLite's C library.",width=800]
+
+[cols="1,3", options="header"]
+|===
+|Area |What is there
+
+|Server
+|HTTP/1.1, HTTP/2, and HTTPS with TLS 1.3. Routing, filters, forms with files, uploads of any size, and server-sent events.
+
+|Database
+|One layer over SQLite, MySQL, PostgreSQL, and libSQL, similar to Spring JDBC. A URL picks the driver, as a JDBC URL does. Schema migrations run at startup.
+
+|HTTP client
+|Reused connections, HTTP/2, and TLS 1.3.
+
+|Pages
+|Templates compiled into typed functions, and static files built into the executable.
+
+|Operations
+|OpenTelemetry traces that show a request and its SQL together, and logging configured like Logback.
+
+|Coding agents
+|Agent Skills for Claude Code and Codex, since Rattle is newer than what they were trained on.
+|===
+
+The web tier and the database tier don't know each other.
+The crates whose names start with `kera-`, such as the JSON parser and the TLS implementation, need nothing from the framework, so any Rattle program can use one alone.
+
+The only C code is SQLite.
+The MySQL and PostgreSQL drivers speak the wire protocols in Rattle, with no C client library.
+
+== Proof as a Part of the Build
+
+Every crate is proved memory safe as it is built.
+Most of the code is written in Rattle's Rust dialect, which needs no annotations for that.
+It checks overflow and array bounds at run time.
+
+The modules that read untrusted bytes go further.
+They have functional contracts, and the build fails if the code can break one.
+
+=== A Contract of the HTTP Parser
+
+This is a part of the contract of the function that parses a request's head:
+
+[source,rust]
+.keratine-core/src/head.rt (excerpt, with lines wrapped)
+----
+#[total]
+pub fn parse_head(raw: &[u8]) -> Result<Head, Refusal>
+    ensures one_framing {
+        (head : _) → result ≡ Ok head → spec.lengths_and_codings head.fields ≡ false
+    }
+    ensures one_host {
+        (head : _) → result ≡ Ok head → spec.repeated head.fields spec.host ≡ false
+    }
+----
+
+* `#[total]` says that the function ends without a panic, whatever the bytes.
+* `one_framing` says that an accepted head never has both `Content-Length` and `Transfer-Encoding`.
+* `one_host` says that an accepted head never has two `Host` fields.
+
+The last two close a gap that request smuggling uses: a proxy and a server that read the same request in two ways.
+
+=== Claims by Module
+
+[cols="1,3", options="header"]
+|===
+|Module |What the build proves
+
+|HTTP parser
+|No request can make it panic. A head ends at its first empty line. No header value can add a header to a response.
+
+|HTTP/2
+|A frame is cut where its length says, and refused above the size limit. A stream changes state as section 5.1 of RFC 9113 says. No flow-control window passes 2^31^ - 1.
+
+|HPACK decoder
+|It never reads past a block, and keeps its table within the caller's limit.
+
+|JSON
+|The parser accepts exactly what a model of RFC 8259's grammar accepts, with nesting limited to 128 levels. Parsing what the writer wrote gives the value back, for values within that limit and without floats.
+
+|Multipart forms
+|The parts are the whole body between the first boundary and the last, however the network cut it.
+
+|MySQL packets
+|No server can make the reader panic. A row has one value per column, or is refused.
+
+|HTML escaping
+|The output holds no `<`, `>`, `&`, `"`, or `'` except where a reference such as `\&lt;` starts, and decodes back to the input.
+|===
+
+I didn't try to prove the HTTP parser equal to the whole grammar of RFC 9112.
+The claims are the ones that stop request smuggling and header injection, and each is short enough to read in one place.
+
+== Limits of the Proof
+
+A proof covers what the contract says, and nothing else.
+The `one_host` clause above is an example.
+At first the contract said only that an HTTP/1.1 request has a `Host`.
+The parser accepted a request with two, although RFC 9112 asks for a 400, and the proof passed.
+It was {keratine-repo}/issues/115[filed as an issue], and the code and the contract were fixed together.
+
+These are outside the proof as well:
+
+* **SQLite.** A program that links it gets a verdict that assumes the driver's 28 C functions are safe.
+* **Constant time.** Whether the cryptography takes the same time for every secret is checked by reading machine code.
+* **The code between the parsers.** Rattle proves it memory safe, but not that it passes the parser the bytes that the socket delivered, in order. Tests cover that.
+* **Behavior under load.** Limits against floods, slow clients, and rollouts are tested and measured.
+
+== Threads and Slow Clients
+
+image::img/keratine/connections-and-workers.png["Parked connections hold no thread. When bytes come or a waker rings, a worker parses the head, runs the filters and the handler, and writes the response. When it would have to wait, the connection is parked again.",width=800]
+
+A connection holds a thread only while its request is handled.
+One that waits for the next request, uploads slowly, or listens to a quiet event stream holds none.
+
+A plain handler that waits for a database holds its worker until it returns.
+An `async fn` handler gives its worker back while it waits for a timer or a socket.
+The database drivers and the HTTP client still block, so for now that helps only a handler that talks to a socket itself.
 
 == Running in a Container
 
-I deploy to Cloud Run and Kubernetes, so the server adapts to the limits a container sets.
+I deploy to Cloud Run and Kubernetes, so the server adapts to the limits that a container sets.
 
-* **Stopping on SIGTERM.** `server.stop_on(shutdown)` closes the ports, lets the requests in hand finish within `stop_timeout` (5 seconds by default), and returns, so `main` can flush its traces and logs and exit 0.
-* **Draining for Kubernetes.** Kubernetes goes on sending new connections for some seconds after its SIGTERM. `drain_after_signal` keeps serving them for that long, with `Connection: close` and HTTP/2's GOAWAY telling each client to go elsewhere. On a kind cluster, a rollout of three pods failed 42 to 68 requests with no drain, and none with a drain of 3 or 15 seconds.
-* **Workers from the CPU quota.** The server counts the processors that a control group's CPU quota allows, as Rust's std and the JVM do, and sizes its workers from that. `docker run --cpus 1` on a large machine starts 8 workers, not a number sized for the whole machine.
-* **Limits across all clients.** `max_connections` stops accepting at three quarters of `ulimit -n`. `max_buffered_bytes`, a quarter of the container's memory by default, bounds the request bodies held over every connection. Past either limit, a request gets 503 with `Retry-After`.
+* **CPU quota.** The number of workers follows the quota. `docker run --cpus 1` on a large machine starts 8 workers, not a number sized for the whole machine.
+* **Memory.** The request bodies held at once take at most a quarter of the container's memory by default. A request past that gets 503 with `Retry-After`.
+* **Connections.** The server stops accepting at three quarters of `ulimit -n`, and new connections wait in the kernel's backlog.
+* **SIGTERM.** The server closes its ports and gives the requests in hand 5 seconds by default to finish.
 
 [source,rust]
 .src/main.rs, stopping on SIGTERM
 ----
-use keratine::{App, Request, Response, Shutdown};
+use keratine::{App, Shutdown};
 
 fn main() {
     let shutdown = Shutdown::subscribe().unwrap();
-    let mut app = App::new();
-    app.get("/hello/{name}", |req: &Request| Ok(Response::text(format!("Hello, {}", req.path_param("name")?))));
+    let app = App::new();
     let server = app.start(8080).unwrap();
     server.stop_on(shutdown);
 }
@@ -66,45 +190,42 @@ fn main() {
 
 `Shutdown::subscribe` comes first, because a thread blocks the signals that its parent blocked when it started.
 
-== What Is Proved
-
-Every crate builds proved memory safe, and no module is left out of the proof.
-Most of the code is in Rattle's Rust dialect, which checks overflow and bounds at run time and needs no contracts.
-
-The modules that read untrusted bytes are in plain Rattle, with functional contracts that the build proves:
-
-* **HTTP parser.** No request can make it panic. A head ends at its first empty line, an accepted head can't be read two ways, and no header value can add a header to a response.
-* **HTTP/2.** Each frame is cut where its length says and refused above the frame size limit. Each frame moves a stream's state as section 5.1 of RFC 9113 says, and no flow-control window passes 2^31^ - 1. On the server, no stream takes headers or data after the client ended it, and an accepted request carries none of HTTP/1.1's connection fields and no two `content-length` values that disagree.
-* **JSON parser.** It accepts exactly what a model of RFC 8259's grammar accepts, and parsing what the writer wrote gives the value back, for every value without floats.
-* **MySQL packet reader.** No server, and nothing on the network between, can make it panic, and a row has one value per column or is refused.
-* **HPACK decoder.** It never reads past a block, and keeps its dynamic table within the limit the caller set.
-* **HTML escaping.** The output of the templates' escape function holds no `<`, `>`, `&`, `"` or `'` except at the start of the references it writes, and decodes back to its input.
-
-I didn't try to prove the HTTP parser equal to the whole grammar of RFC 9112.
-The claims above are the ones that stop request smuggling and header injection, and each is short enough to read in one place.
-
-== What Is Not Proved
-
-* **SQLite.** It is linked from C, so a program that uses it gets a verdict that assumes the driver's 27 C functions are safe.
-* **Constant time.** That the crypto crates take the same time whatever the secret is checked by reading their machine code, not proved.
-* **The glue.** That the server passes the parser what the socket delivered, in order, is dialect code. Rattle proves it memory safe, not that it does this. The same goes for the HTTP/2 connection that acts on the proved stream states, and for its limits against floods such as Rapid Reset, which are tested.
+Kubernetes goes on sending new connections for some seconds after its SIGTERM.
+The `drain_after_signal` setting keeps serving them for that long, and tells each client to go elsewhere.
+On a kind cluster under load, a rollout of three pods failed 42 to 68 requests with no drain, and none with a drain of 3 or 15 seconds.
 
 == Trying It
 
 Rattle runs only on x86-64 Linux with AVX2, and has no releases yet.
 Its compiler is built from source, which takes several hours.
-The first build of a program also proves Rattle's standard library and the crates the program uses, which took a quarter of an hour on 8 cores; later builds reuse that.
-A release build at O3 changes only the program's last step, so it shares those proofs with the dev build.
-The README of Keratine has the Bazel setup.
 
-On Cloud Run, a program that looks up a host by name needs the second-generation execution environment.
-The first generation runs containers under gVisor, where Rattle's std can't receive a name server's answer.
+After that, the quickest start is a copy of {keratine-repo}/tree/main/starter/web[`starter/web`], a small application with a JSON route, a test, and a logger.
+{keratine-repo}#using-keratine-in-your-project[The README] lists the steps.
+
+The first build also proves Rattle's standard library, which took a quarter of an hour on 8 cores.
+Later builds reuse that.
+These are the times for the program at the top of this article, after one string changed:
+
+[cols="2,1", options="header"]
+|===
+|Build |Time on 8 cores
+
+|With the proof
+|15.6 seconds
+
+|Without the proof (`--config=unproved`)
+|About half a second
+|===
 
 I'm moving my personal projects onto Keratine to try it out.
 
 == References
 
-* https://github.com/benelog/keratine[Keratine]
-* https://github.com/anthropics/rattle[Rattle]
-* https://github.com/benelog/keratine/blob/main/notes/decisions/proofs.md[Keratine: what is proved, and what each claim assumes]
-* https://github.com/benelog/keratine/blob/main/notes/decisions/stopping.md[Keratine: stopping on a signal, and draining for Kubernetes]
+* Keratine
+** {keratine-repo}[Repository]
+** {keratine-repo}/blob/main/notes/decisions/proofs.md[What is proved, and what each claim assumes]
+** {keratine-repo}/blob/main/notes/status.md[Verdicts, and runs against real servers]
+** {keratine-repo}/blob/main/notes/decisions/stopping.md[Stopping on a signal, and draining for Kubernetes]
+* Rattle
+** {rattle-repo}[Repository]
+** {rattle-repo}/blob/main/rattle/docs/THREAT_MODEL.md[Threat model]
