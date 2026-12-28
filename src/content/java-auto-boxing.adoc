@@ -8,9 +8,9 @@ Sanghyuk Jung
 :idprefix:
 :toc:
 
-When you mix `int` and `java.lang.Integer`, the JDK's `javac` inserts the boxing and unboxing code for you. Knowing which method calls that code turns into lets you predict the result of an `==` comparison and the cost of creating objects in a loop.
+When you mix `int` and `java.lang.Integer`, the JDK's `javac` inserts the boxing and unboxing code for you. Knowing which method calls that code compiles to lets you predict the result of an `==` comparison and the cost of creating objects in a loop.
 
-The way `javac` translates boxing has not changed since autoboxing arrived in JDK 5, but the cache implementation and the deprecation status of the wrapper constructors have changed from version to version. I checked the bytecode and the run results in this article on JDK 25 (Temurin 25+36).
+The way `javac` translates boxing has not changed since autoboxing was introduced in JDK 5, but the cache implementation and the deprecation status of the wrapper constructors have changed from version to version. I checked the bytecode and the run results in this article on JDK 25 (Temurin 25+36).
 
 == Bytecode Generated for Boxing and Unboxing
 
@@ -73,7 +73,7 @@ public class Boxing {
 }
 ----
 
-The casts that were not in the source, such as `(int)` in `Integer.valueOf((int)1)`, and expressions such as `+(... ? 1 : 0) != 0+` come from the decompiler. Bytecode has no instructions that operate only on boolean values, so `javac` produces the result of a comparison with an `if_icmpne` branch and the integers 0 and 1. The decompiler carries that flow over and shows it in this form. The lines to look at are the two assignments. `Integer n2` receives the return value of `Integer.valueOf()`, and `int n3` receives the return value of `intValue()`.
+The casts that were not in the source, such as `(int)` in `Integer.valueOf((int)1)`, and expressions such as `+(... ? 1 : 0) != 0+` come from the decompiler. Bytecode has no instructions that operate only on boolean values, so `javac` produces the result of a comparison with an `if_icmpne` branch and the integers 0 and 1. The decompiler reproduces that branch and those integers in its Java output. The lines to look at are the two assignments. `Integer n2` receives the return value of `Integer.valueOf()`, and `int n3` receives the return value of `intValue()`.
 
 Without the `--sugarboxing` option, the output matches the original source apart from the variable names, as shown below. Decompiled output alone therefore cannot tell you the cost of boxing.
 
@@ -93,7 +93,7 @@ public class Boxing {
 
 == Integer.valueOf() Cache and Reference Comparison
 
-The `new Integer(int)` constructor creates a new object every time, but `Integer.valueOf()` can reuse cached instances. In JDK 25, `java.lang.Integer` keeps the instances from -128 to 127 in `IntegerCache`.
+The `new Integer(int)` constructor creates a new object every time, but `Integer.valueOf()` can reuse cached instances. In JDK 25, `java.lang.Integer` stores the instances from -128 to 127 in `IntegerCache`.
 
 [source,java]
 .java/lang/Integer.java (JDK 25)
@@ -181,11 +181,11 @@ c.equals(d) : true
 
 The same code gives a different `==` result depending on a runtime option, which is another reason not to compare boxed types with `==`. This option applies only to `Integer` and has no effect on `Long` or `Short`.
 
-In the OpenJDK implementation, `-Djava.lang.Integer.IntegerCache.high=<max>` has the same effect, but this value is a saved property kept by the VM, not a public system property that `System.getProperty()` can read. It is therefore safer to use the `-XX:AutoBoxCacheMax` option than to depend on this name. If you specify both, the VM overwrites this property with the `-XX:AutoBoxCacheMax` value, so the `-XX` option wins.
+In the OpenJDK implementation, `-Djava.lang.Integer.IntegerCache.high=<max>` has the same effect, but this value is a saved property kept by the VM, not a public system property that `System.getProperty()` can read. It is therefore safer to use the `-XX:AutoBoxCacheMax` option than to depend on this name. If you specify both, the VM overwrites this property with the `-XX:AutoBoxCacheMax` value, so the `-XX` option takes precedence.
 
 == Wrapper Constructors Deprecated Since JDK 9
 
-`new Integer(int)` has carried `@Deprecated` since JDK 9. Before that, `javac` did not warn about this code. You could find it only with a static analyzer such as https://findbugs.sourceforge.net/[FindBugs] or with IntelliJ IDEA inspections. With the FindBugs plugin installed in Eclipse, the Problems view showed a warning like the following.
+`new Integer(int)` has been annotated with `@Deprecated` since JDK 9. Before that, `javac` did not warn about this code. You could find it only with a static analyzer such as https://findbugs.sourceforge.net/[FindBugs] or with IntelliJ IDEA inspections. With the FindBugs plugin installed in Eclipse, the Problems view showed a warning like the following.
 
 [source,text]
 .FindBugs warning in the Eclipse Problems view
@@ -194,7 +194,7 @@ M P Bx: Method study.Test.testInteger() invokes inefficient new Integer(int) con
         use Integer.valueOf(int) instead
 ----
 
-Today `javac` tells you itself. With the `-Xlint:deprecation` option, it also reports the location.
+Today `javac` itself reports the deprecation. With the `-Xlint:deprecation` option, it also reports the location.
 
 [source,shell]
 .javac warnings with -Xlint:deprecation
@@ -209,7 +209,7 @@ OldStyle.java:4: warning: [deprecation] Double(double) in Double has been deprec
 2 warnings
 ----
 
-The JDK 25 source carries `@Deprecated(since="9")`. There is no `forRemoval`, so this API is not scheduled for removal, but there is no reason to use it in new code.
+In the JDK 25 source, the constructor is annotated with `@Deprecated(since="9")`. There is no `forRemoval`, so this API is not scheduled for removal, but there is no reason to use it in new code.
 
 [source,java]
 .java/lang/Integer.java (JDK 25)
@@ -224,7 +224,7 @@ The JDK 25 source carries `@Deprecated(since="9")`. There is no `forRemoval`, so
     public Integer(int value) {
 ----
 
-https://spotbugs.github.io/[SpotBugs], the successor to FindBugs, keeps the same rule as `DM_NUMBER_CTOR`. Its description is almost the same as in the FindBugs days.
+https://spotbugs.github.io/[SpotBugs], the successor to FindBugs, has the same rule under the name `DM_NUMBER_CTOR`. Its description is almost the same as in the FindBugs days.
 
 [quote, SpotBugs, "DM_NUMBER_CTOR: Method invokes inefficient Number constructor; use static valueOf instead"]
 ____
@@ -255,7 +255,7 @@ static long boxed() {
 }
 ----
 
-The single line `sum += i` compiles to code that goes through both unboxing and boxing. Decompiling shows that this line has turned into `longValue()` and `Long.valueOf()` calls.
+The single line `sum += i` compiles to code that performs both unboxing and boxing. Decompiling shows that this line is compiled to `longValue()` and `Long.valueOf()` calls.
 
 [source,java]
 .java -jar cfr-0.152.jar --sugarboxing false SumTest.class
@@ -269,7 +269,7 @@ The single line `sum += i` compiles to code that goes through both unboxing and 
     }
 ----
 
-The bytecode shows the same flow.
+The bytecode shows the same method calls.
 
 [source,text]
 .javap -c SumTest.class
@@ -300,7 +300,7 @@ The bytecode shows the same flow.
 
 Each iteration extracts the value with `longValue()`, adds to it, and boxes the result again with `Long.valueOf()`. Once the accumulated value exceeds 127, `Long.valueOf()` returns a new `Long` instance. The actual object allocation may still be removed by JIT optimization.
 
-Changing only the accumulator's type to `long` removes the boxing. I ran a program that times each version once three times on JDK 25, and the difference was about tenfold.
+Changing only the accumulator's type to `long` removes the boxing. I wrote a program that measures the running time of each version once and ran it three times on JDK 25. The `Long` version took about 10 times as long as the `long` version.
 
 [source,text]
 .Three runs on JDK 25
@@ -310,7 +310,7 @@ Long: 4987 ms, long: 516 ms
 Long: 4919 ms, long: 513 ms
 ----
 
-These values come from single `System.nanoTime()` measurements in each run, not from a benchmark tool such as JMH (Java Microbenchmark Harness), so the absolute numbers should not be taken at face value.
+These values come from single `System.nanoTime()` measurements in each run, not from a benchmark tool such as JMH (Java Microbenchmark Harness), so the absolute numbers are not reliable.
 
 == Double and Float Without a Cache
 
@@ -341,7 +341,7 @@ The way `javac` compiles boxing and unboxing into `valueOf()` and `intValue()` c
 |`IntegerCache` changed to read the `java.lang.Integer.IntegerCache.high` value passed by the HotSpot `-XX:AutoBoxCacheMax` option and use it as the cache upper bound (JDK-6807702)
 
 |JDK 9
-|`@Deprecated(since="9")` added to the wrapper class constructors. The reference identity condition in JLS 5.1.7 changed from the "literals" of SE 8 to "the result of evaluating a constant expression," and `long` joined the covered types
+|`@Deprecated(since="9")` added to the wrapper class constructors. The reference identity condition in JLS 5.1.7 changed from the "literals" of SE 8 to "the result of evaluating a constant expression," and `long` was added to the covered types
 
 |JDK 12
 |`IntegerCache` and the other box caches stored in the CDS archive and loaded from it at run time when the archive is available (JDK-8209120, JDK-8213033)
@@ -361,7 +361,7 @@ The way `javac` compiles boxing and unboxing into `valueOf()` and `intValue()` c
 
 The JDK versions in this table are those of the first integration into OpenJDK mainline. The `IntegerCache` upper bound setting (JDK-6807702) was backported to 6u14, the CDS archiving (JDK-8209120) to 11.0.6, and the `@Stable` change to the box caches (JDK-8295555) to 21.0.2.
 
-From JDK 16 through JDK 24, while `forRemoval` was set, compiling without any option produced a removal warning. Compiling the same code on JDK 21 and JDK 25 shows the difference.
+From JDK 16 through JDK 24, while `forRemoval` was set, compiling without any option produced a removal warning. For the same code, JDK 21 prints a removal warning for each constructor call, while JDK 25 prints only a note about a deprecated API.
 
 [source,shell]
 .OldStyle.java compiled with JDK 21 and JDK 25
