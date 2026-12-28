@@ -12,7 +12,7 @@ Sanghyuk Jung
 
 Java's `double` and `float` types store values in binary according to the IEEE 754 floating-point standard.
 In this format, the decimal number 0.1 cannot be represented exactly.
-In binary, 0.1 is an infinitely repeating fraction, so fitting it into a finite number of bits requires rounding it to the nearest representable value.
+In binary, 0.1 is an infinitely repeating fraction, so storing it in a finite number of bits requires rounding it to the nearest representable value.
 This article explains why such errors occur and when they become dangerous, using real failures as examples, and then summarizes the alternatives available in Java.
 
 == Floating-Point Errors in Code
@@ -113,7 +113,7 @@ Since multiplying by 2 four times gave 1.6, 0.1 = 1.6 ÷ 2^4^ = 1.6 × 2^-4^.
 The sign bit is therefore 0, and the exponent field is -4 + 1023 = 1019.
 The fraction is the problem.
 Converting 0.6 to binary gives 0.1001 1001 1001…, with 1001 repeating forever.
-Fitting it into 52 bits requires rounding.
+Storing it in 52 bits requires rounding.
 The bits following the first 52 are 1001…, so the discarded part is more than half of the last bit's weight.
 The value is therefore rounded up, and the last four bits of the fraction change from 1001 to 1010.
 As a result, what gets stored is not 0.1 but a number very slightly greater than 0.1.
@@ -154,7 +154,7 @@ The ranks of students with the same total were decided by a tie-breaking rule th
 For example, at a school that gives priority to written exam scores, student A with 65 on the written exam and 25 on performance assessments ranks ahead of student B with 60 and 30, even though both have a total of 90.
 Detecting ties is an important step in computing ranks; schools even had to choose a tie-breaking rule in advance.
 
-NEIS was programmed to display totals to 16 decimal places, and some values had a stray '1' appearing irregularly in those decimal places.
+NEIS was programmed to display totals to 16 decimal places, and some values had a '1' appearing irregularly in those decimal places.
 This is the same pattern as 1.03 - 0.42 producing 0.6100000000000001 at the beginning of this article.
 For example, if two students' totals are computed as 90 and 90.00000000000001, the values are not equal, so a direct comparison treats the two students as not tied and sorts the one with the error as having a higher score.
 As a result, students who should have had the same total were not detected as tied, or the ranks among tied students were reversed (https://use.go.kr/news/user/bbs/BD_selectBbs.do?q_bbsSn=1005&q_bbsDocNo=13244[notice from the Ulsan Metropolitan Office of Education, in Korean]).
@@ -207,7 +207,7 @@ The tracking radar searched an area that far from the missile's actual position.
 The radar found no target there, so no interceptor was launched, and the Scud hit the barracks.
 
 This system used fixed-point arithmetic, not floating point like `double`.
-But the principle is the same as in this article: 0.1 could not fit into a finite number of binary digits, and the error accumulated.
+But the principle is the same as in this article: 0.1 could not be represented exactly in a finite number of binary digits, and the error accumulated.
 
 == Alternatives in Java for Avoiding Decimal Arithmetic Errors
 
@@ -228,8 +228,8 @@ jshell> new BigDecimal("1.03").subtract(new BigDecimal("0.42"))
 $2 ==> 0.61
 ----
 
-There is one catch. If you pass a `double` to the constructor, the rounding error introduced when the decimal fraction was stored in the `double` carries over into the `BigDecimal`.
-As shown earlier, `new BigDecimal(0.1)` holds the approximation stored in the `double`, not 0.1.
+Be careful with the constructor argument. If you pass a `double` to the constructor, the rounding error introduced when the decimal fraction was stored in the `double` is passed on unchanged to the `BigDecimal`.
+As shown earlier, `new BigDecimal(0.1)` is created from the approximation stored in the `double`, not 0.1.
 To avoid this error, use the constructor that takes a string, or `BigDecimal.valueOf()`.
 `BigDecimal.valueOf(0.1)` builds the value from the string "0.1" returned by `Double.toString(0.1)`, so it is 0.1.
 However, `valueOf()` cannot remove an error that already exists in a value computed as a `double`.
@@ -282,7 +282,7 @@ public static long calculate(long amount, float rate, RoundingMode roundingMode)
 }
 ----
 
-The amount itself stays an integer, and right after the rate calculation, which produces a fraction, the method returns to an integer through a `BigDecimal` with an explicit rounding mode.
+The amount itself stays an integer, and right after the rate calculation, which produces a fraction, the method converts the result back to an integer through a `BigDecimal` with an explicit rounding mode.
 
 However, once a floating-point type is mixed in, as in `amount * rate * 0.01`, the calculation becomes floating-point arithmetic.
 The `long` value is converted to `float` and the multiplication is done in `float`, losing precision, so errors can occur even though the amount parameter and the return type are integers.
@@ -301,7 +301,7 @@ The first call multiplies by 100%, so it should return 16,777,217 unchanged, but
 A `float` has 24 bits of precision (a 23-bit fraction plus the implicit leading bit), so it cannot represent every integer above 2^24^ (16,777,216); `16_777_217L` becomes 16,777,216 the moment it is converted to `float`.
 The second call should return 335,545, which is 50% of 671,089 won (335,544.5 won) rounded, but it is 1 won short.
 The amount is less than 2^24^, but the product with the rate, 33,554,450, exceeds 2^24^ and is stored in a `float` as 33,554,448.
-Even if the inputs stay integers, a single floating-point step in the middle of the calculation brings the error back.
+Even if the inputs stay integers, a single floating-point step in the middle of the calculation can still introduce an error.
 
 If you modify the quoted example to move the rate into `BigDecimal` as well, the result is 16,777,217 as expected.
 
@@ -336,12 +336,12 @@ The two alternatives are `BigDecimal` and integer minor units (`long`), both cov
 `long` is better for performance and concise code.
 `BigDecimal` is better at preventing developer mistakes.
 
-Item 60 of _Effective Java_, mentioned earlier, frames the choice the same way.
+Item 60 of _Effective Java_, mentioned earlier, applies the same criteria.
 Its conclusion is to use `BigDecimal` if you want the system to keep track of the decimal point and want control over rounding, accepting that it is less convenient and slower than primitive types.
 It also offers the alternative of using `int` or `long` if performance matters and you can keep track of the decimal point yourself, which is the integer approach from the previous section.
 It adds a rule of thumb based on the number of digits: use `int` if the values do not exceed nine decimal digits, `long` if they do not exceed eighteen, and `BigDecimal` beyond that.
 
-Peter Lawrey of Chronicle Software lists the drawbacks of `BigDecimal` in https://blog.vanillajava.blog/2014/07/if-bigdecimal-is-answer-it-must-have.html[If BigDecimal is the answer, it must have been a strange question].
+Peter Lawrey of Chronicle Software lists three drawbacks of `BigDecimal` in https://blog.vanillajava.blog/2014/07/if-bigdecimal-is-answer-it-must-have.html[If BigDecimal is the answer, it must have been a strange question].
 
 * The syntax is unnatural. You chain method calls instead of using operators, which makes formulas harder to read.
 * It uses more memory than `double`. It keeps creating objects, which produces a lot of garbage.
@@ -369,7 +369,7 @@ These numbers were measured in 2014 and may differ on current JVMs.
 The comparison is against `double`, not directly against `long`.
 
 Lawrey's conclusion is to use `BigDecimal` if you do not know how to handle rounding with `double` or if your project standards require it, but, if you have a choice, not to assume that `BigDecimal` is automatically the right answer.
-He cites his own experience: when he is brought in to tune the performance of a financial application, he eventually ends up removing `BigDecimal`.
+He cites his own experience: when he is brought in to tune the performance of a financial application, he eventually removes `BigDecimal`.
 `BigDecimal` is not the biggest source of latency at first, but as other bottlenecks get fixed, it eventually becomes the slowest part.
 In the comments, he adds that trading and financial systems existed before `BigDecimal`, and that many were built in C++ without a decimal type.
 
@@ -377,13 +377,13 @@ Integer minor units have the advantage of using few system resources.
 A `long` value requires no object creation, and its arithmetic is plain CPU integer arithmetic.
 Memory size can be measured with https://github.com/openjdk/jol[JOL (Java Object Layout)].
 With the default settings of the 64-bit JDK 25 HotSpot VM, a `new BigDecimal("1.03")` object is 40 bytes.
-When the value exceeds the range of `long`, a `BigInteger` and an `int` array are added internally, so the 22-digit `new BigDecimal("12345678901234567890.12")` takes 112 bytes in total.
+When the value exceeds the range of `long`, a `BigInteger` and an `int` array are added internally, so the 22-digit `new BigDecimal("12345678901234567890.12")` occupies 112 bytes in total.
 A `long` value is 8 bytes.
 
 On the other hand, the `long` approach requires developers to pay more attention to correctness when a calculation involves division or mixes in `double` or `float`.
 `BigDecimal` also requires a rounding rule, but with `long`, an error caused by a missing rule is harder to notice.
 When the rounding mode is missing from a division that does not terminate, `BigDecimal` throws an exception as shown earlier, but `long` division silently discards the fraction. For example, `10 / 3` is 3.
-And because `long` uses the basic arithmetic operators, the compiler does not stop floating point from creeping in, as with `amount * rate * 0.01` in the `calculate()` example.
+And because `long` uses the basic arithmetic operators, the compiler does not reject expressions that mix in floating point, such as `amount * rate * 0.01` in the `calculate()` example.
 The whole system must also follow the same rule about what the smallest unit is, a burden that `BigDecimal` does not have.
 
 The following table summarizes the comparison.
@@ -409,19 +409,19 @@ a|
 * Low memory use with no object creation
 * Fast, using CPU integer arithmetic
 a|
-* Errors occur if `double` or `float` slips into intermediate calculations
+* Errors occur if `double` or `float` is mixed into intermediate calculations
 * The whole system must follow the smallest-unit rule
 |===
 
-Once you decide which type to use, write it down as a simple rule that everyone on the team can understand.
+Once you decide which type to use, document it as a simple rule that everyone on the team can understand.
 For example: "Handle amounts as `long` (in won) in every layer, compute only ratios with `BigDecimal`, and truncate with `RoundingMode.DOWN`."
 The developers responsible for a system keep changing.
 You cannot assume that everyone understands the principles behind the errors discussed in this article.
 A clear and simple rule makes it more likely that newly assigned developers follow the same approach.
-This keeps decimal arithmetic consistent across all modules and reduces the chance that code with critical errors gets in.
-So I suggest also judging a candidate rule by whether you can write it down concisely and clearly.
+This keeps decimal arithmetic consistent across all modules and reduces the chance that code with critical errors is added.
+So I suggest also judging a candidate rule by whether you can document it concisely and clearly.
 
-After setting a rule, you also need to fix existing code that violates it to keep things consistent from then on.
+After deciding on a rule, you also need to fix existing code that violates it to keep things consistent from then on.
 But code that already works and handles money directly is scary to change.
 That is why an approach, once established, often stays unchanged.
 Even if only to prepare for changing existing code someday, separate logic that handles sensitive numbers such as money into its own method, like `calculate()` above.
@@ -430,9 +430,9 @@ A structure that is easy to test catches not only decimal errors but also logic 
 
 == Domain-Specific Libraries for Money and Units
 
-The two approaches above are choices about how to hold a number.
-On top of them, there are domain-specific libraries that wrap values with units, such as money, time, and physical quantities, in dedicated types.
-Money libraries hold the number internally as either a `BigDecimal` or integer minor units.
+The previous sections compared which type to use for storing a number.
+Separately, there are domain-specific libraries that represent values with units, such as money, time, and physical quantities, as dedicated types.
+Money libraries store the number internally as either a `BigDecimal` or integer minor units.
 Java Money is a representative example.
 
 === Java Money (JSR 354)
@@ -467,30 +467,30 @@ The API stops the mistake of mixing amounts in different currencies with an exce
 price.add(Money.of(100, "KRW")); // MonetaryException: Currency mismatch: USD/KRW
 ----
 
-Java Money does not replace the two approaches above; it sits on top of them.
+Java Money does not replace the two approaches above; it uses them in its internal implementation.
 Two of the main `MonetaryAmount` implementations in Moneta map directly to the two numeric representations discussed in this article.
 
-* `Money`: Stores the amount as a `BigDecimal`, and so carries the costs of `BigDecimal` summarized above.
+* `Money`: Stores the amount as a `BigDecimal`, so the memory and speed costs of `BigDecimal` summarized above apply as they are.
 * https://github.com/JavaMoney/jsr354-ri/blob/master/moneta-core/src/main/java/org/javamoney/moneta/FastMoney.java[FastMoney]: Stores the amount in a single `long` in minor units. The scale is fixed at five decimal places, so the largest representable amount is about 92 trillion (`Long.MAX_VALUE` / 10^5^). In exchange for this limit it is fast; its Javadoc says it is 10 to 15 times faster than `Money`.
 
-Because they share an interface, you can swap `Money` for `FastMoney` if speed becomes a problem.
-Even with a domain type, you still need to decide on the numeric representation, and the trade-offs from the previous section reappear as the choice of implementation.
+Because they share an interface, you can replace `Money` with `FastMoney` if speed becomes a problem.
+Even with a domain type, you still need to decide which type stores the number, so consider the trade-offs from the previous section when choosing an implementation.
 
-In my view, whether to adopt Java Money depends on whether you handle multiple currencies.
-With a single currency, plain `BigDecimal` or `long` values are enough; in a system that mixes currencies, having the API catch currency mismatches is worth the extra dependency.
+I recommend deciding whether to adopt Java Money based on whether you handle multiple currencies.
+With a single currency, plain `BigDecimal` or `long` values are enough; in a system that mixes currencies, having the API throw an exception on currency mismatches is worth the extra dependency.
 For more usage examples, see https://www.baeldung.com/java-money-and-currency[Java Money and the Currency API on Baeldung].
 
 === Other Domain-Specific Libraries
 
-Java Money is not the only library that wraps numeric representations in domain types.
+Java Money is not the only library that represents numeric values as domain types.
 
-* https://www.joda.org/joda-money/[Joda-Money]: A money library that predates Java Money. The `Money` class stores the amount as a `BigDecimal` with the scale fixed to the currency's default number of decimal places (2 for the dollar, 0 for the yen), while the `BigMoney` class allows any scale.
-* https://unitsofmeasurement.github.io/[Units of Measurement API (JSR 385)]: Represents physical quantities such as length and mass, together with their units, as types. The API package is `javax.measure`, and the reference implementation is https://unitsofmeasurement.github.io/indriya/[Indriya]. Just as a currency mismatch throws an exception for money, it catches calculations with mismatched kinds of quantities, and when the generic types are fixed, it catches them at compile time. For example, code that adds a `Quantity<Mass>` to a `Quantity<Length>` does not compile because the generic types differ. Preventing unit errors is a separate matter from calculating values exactly, however. Values are accepted as `Number`, so a quantity created from a `double` keeps its floating-point error.
-* https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Duration.html[java.time.Duration]: An example built into the JDK rather than an extra dependency. It stores a length of time in two fields, seconds (`long`) and nanoseconds (`int`). It applies the same technique as integer minor units, in that it does not hold fractional seconds in a single `double`.
+* https://www.joda.org/joda-money/[Joda-Money]: A money library that predates Java Money. The `Money` class stores the amount as a `BigDecimal` with the scale fixed to the currency's default number of decimal places (2 for the dollar, 0 for the yen), while the `BigMoney` class does not restrict the scale.
+* https://unitsofmeasurement.github.io/[Units of Measurement API (JSR 385)]: Represents physical quantities such as length and mass, together with their units, as types. The API package is `javax.measure`, and the reference implementation is https://unitsofmeasurement.github.io/indriya/[Indriya]. Just as a currency mismatch throws an exception for money, it treats calculations with mismatched kinds of quantities as errors, and when the generic types are specified, it rejects them at compile time. For example, code that adds a `Quantity<Mass>` to a `Quantity<Length>` does not compile because the generic types differ. Preventing unit errors is a separate matter from calculating values exactly, however. Values are accepted as `Number`, so a quantity created from a `double` includes the same floating-point error.
+* https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Duration.html[java.time.Duration]: An example built into the JDK rather than an extra dependency. It stores a length of time in two fields, seconds (`long`) and nanoseconds (`int`). It applies the same technique as integer minor units, in that it does not store fractional seconds in a single `double`.
 
 Even if none of these libraries fits, a type you build within your own system can play the same role.
-In that case too, decide whether to hold the number as a `BigDecimal` or an integer by the criteria described in this article.
-And make sure `float` or `double` cannot slip into intermediate calculations.
+In that case too, decide whether to store the number as a `BigDecimal` or an integer by the criteria described in this article.
+And make sure `float` or `double` is not mixed into intermediate calculations.
 
 == References
 
